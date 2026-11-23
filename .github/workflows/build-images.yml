@@ -107,7 +107,9 @@ jobs:
         working-directory: ${{ matrix.path }}
         env:
           PYCTI_VERSION: ${{ inputs.pycti_version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           if [ -n "$PYCTI_VERSION" ]; then
             if ! git ls-remote --exit-code --tags https://github.com/OpenCTI-Platform/connectors.git "refs/tags/${PYCTI_VERSION}" > /dev/null; then
               echo "::error::No upstream release tag ${PYCTI_VERSION}: use an OpenCTI release version"
@@ -118,8 +120,22 @@ jobs:
               -exec sed -i -E "s|connectors-sdk @ git\+https://github\.com/OpenCTI-Platform/connectors\.git@[^#]+#subdirectory=connectors-sdk|${sdk}|" {} +
             echo "manual=true" >> "$GITHUB_OUTPUT"
           else
-            PYCTI_VERSION=$(curl -fsSL https://raw.githubusercontent.com/OpenCTI-Platform/connectors/master/connectors-sdk/pyproject.toml \
-              | sed -nE 's/.*"pycti==([0-9.]+)".*/\1/p' | head -1)
+            # Read the pin through the authenticated API rather than the raw CDN, and
+            # retry: a transient 5xx must not fail the build, nor pass for a missing pin.
+            sdk_pyproject=""
+            for attempt in 1 2 3 4 5; do
+              if sdk_pyproject=$(gh api "repos/${UPSTREAM_REPOSITORY}/contents/connectors-sdk/pyproject.toml?ref=master" \
+                -H "Accept: application/vnd.github.raw"); then
+                break
+              fi
+              if [ "$attempt" -eq 5 ]; then
+                echo "::error::Could not fetch connectors-sdk/pyproject.toml from ${UPSTREAM_REPOSITORY} master after ${attempt} attempts"
+                exit 1
+              fi
+              echo "::warning::Fetching connectors-sdk/pyproject.toml failed (attempt ${attempt}), retrying in $((attempt * 10))s"
+              sleep $((attempt * 10))
+            done
+            PYCTI_VERSION=$(sed -nE '/"pycti==[0-9.]+"/{s/.*"pycti==([0-9.]+)".*/\1/p;q}' <<< "$sdk_pyproject")
             if [ -z "$PYCTI_VERSION" ]; then
               echo "::error::No pycti pin found in connectors-sdk master"
               exit 1
