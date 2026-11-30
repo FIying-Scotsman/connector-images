@@ -15,7 +15,7 @@
     "name": "google-ti-feeds",
     "branch": "google-ti-feeds-enhanced-features",
     "path": "external-import/google-ti-feeds",
-    "pr": null
+    "pr": 8653
   },
   {
     "name": "abuseipdb",
